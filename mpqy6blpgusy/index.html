@@ -241,7 +241,7 @@ h4{font-family:var(--fd);font-size:.98rem;margin:1.3rem 0 .4rem}
 
 
 .ef{color:#d6dde5;font-size:13px;line-height:1.4;scroll-margin-top:16px}
-.ef-layout{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(215px,.85fr);gap:20px}
+.ef-layout{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(288px,1fr);gap:20px}
 .ef-nav{display:flex;align-items:center;gap:6px;margin:2px 0 9px;flex-wrap:wrap}
 .ef-nav button,.ef-nav select{font:inherit;border:1px solid #414c5a;border-radius:4px;background:#191f27;color:#e8edf3;padding:3px 8px;min-height:28px}
 .ef button,.ef select{cursor:pointer}
@@ -261,7 +261,8 @@ h4{font-family:var(--fd);font-size:.98rem;margin:1.3rem 0 .4rem}
 #ef-date{font-size:12px;color:#bcc6d0}#ef-total{display:block;font-size:19px;margin:4px 0 7px;line-height:1.35}
 .ef-detail table{width:100%;border-collapse:collapse;font-size:12px;margin:0;background:transparent;color:inherit}
 .ef-detail th,.ef-detail td{background:transparent;text-align:left;border:0;border-bottom:1px solid #313a45;padding:4px 0;color:inherit;font-weight:400;white-space:nowrap}
-.ef-detail th:last-child,.ef-detail td:last-child{text-align:right;font-variant-numeric:tabular-nums}
+.ef-detail tr>:nth-child(2){text-align:right;font-variant-numeric:tabular-nums}
+.ef-detail tr>:last-child{text-align:right;white-space:normal;width:37%}
 .ef-detail thead th{color:#aab6c3;font-size:11px}
 .ef-note{font-size:11px;color:#aab6c3;line-height:1.55;margin:7px 0 0}.ef-note a{color:#a3d4fa}
 .ef-hidden{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
@@ -379,7 +380,8 @@ h4{font-family:var(--fd);font-size:.98rem;margin:1.3rem 0 .4rem}
     <section class="ef-detail" aria-live="polite" aria-atomic="true">
       <div id="ef-date"></div>
       <strong id="ef-total"></strong>
-      <table><thead><tr><th scope="col">跟踪指数</th><th scope="col">净申赎（亿元）</th></tr></thead><tbody id="ef-rows"></tbody></table>
+      <table><thead><tr><th scope="col">跟踪指数</th><th scope="col">净申赎（亿元）</th><th scope="col">最新方向</th></tr></thead><tbody id="ef-rows"></tbody></table>
+      <p class="ef-note">连续天数按交易日计，截至所选日期。净额为零时重新计数。</p>
     </section>
   </div>
   <p class="ef-note" id="ef-asof"></p>
@@ -410,8 +412,22 @@ h4{font-family:var(--fd);font-size:.98rem;margin:1.3rem 0 .4rem}
     selected = available.filter(d => finite(days[d].total)).pop() || available[available.length - 1];
     render();
   }
+  function flowTrend(group, index) {
+    const value = days[dates[index]].groups[group];
+    if (!finite(value)) return '待齐';
+    if (value === 0) return '净额为零';
+    const sign = Math.sign(value);
+    const label = sign > 0 ? '流入' : '流出';
+    let first = index;
+    while (first > 0 && Math.sign(days[dates[first - 1]].groups[group]) === sign) first--;
+    const count = index - first + 1;
+    const knownPrior = first > 0 && finite(days[dates[first - 1]].groups[group]);
+    if (count > 1) return (knownPrior ? '连续' : '至少连续') + label + ' ' + count + ' 天';
+    return (knownPrior ? '转为' : '净') + label;
+  }
   function showDetail() {
     const record = days[selected];
+    const dateIndex = dates.indexOf(selected);
     const n = record.total;
     el('date').textContent = selected + ' · 七组宽基 ETF';
     const total = el('total');
@@ -431,6 +447,9 @@ h4{font-family:var(--fd);font-size:.98rem;margin:1.3rem 0 .4rem}
       cell.textContent = finite(value) ? amount(value) : (counts ? '待齐 ' + counts.join('/') : '待齐');
       cell.className = tone(value);
       if (counts) cell.title = '已核对 / 应核对 ETF：' + counts.join(' / ');
+      const trend = tr.insertCell();
+      trend.textContent = flowTrend(group, dateIndex);
+      trend.className = tone(value);
     }
   }
   function render() {
