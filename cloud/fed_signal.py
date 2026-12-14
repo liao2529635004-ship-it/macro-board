@@ -37,6 +37,53 @@ def summarize(series,now):
     return info
 
 
+def pricing_verdict(regions, metrics, cur, stale, ended):
+    """Assess January separately from the cumulative >=50bp risk warning."""
+    hurdle = cur is not None and cur['p'] > 95
+    confirmed, pending = [], []
+    for name, keys, _ in REGIONS:
+        region = regions[name]
+        trend = region['trend']
+        if ended:
+            verdict,reason='已结束','1 月会前判断已经结束。'
+        elif stale or not cur or trend == '待核实':
+            verdict,reason='待核实','等待当日概率快讯或有效收盘数据。'
+            pending.append(name)
+        else:
+            steady = trend == '企稳'
+            verdict = '已充分定价' if hurdle and steady else '未充分定价'
+            if hurdle and steady:
+                confirmed.append(name)
+            returns='、'.join(f"{NAMES[k]} {metrics[k]['three']:+.2f}%" for k in keys)
+            basis = '单日和近三日均未下跌' if steady else '尚未满足企稳条件'
+            reason = f'近三个交易日，{returns}，{basis}。'
+            if not hurdle:
+                reason+='1 月加息概率未超过 95%。'
+        region.update(pricing=verdict,reason=reason)
+    if ended:
+        title,why='1 月会议已结束','会前判断已停止。'
+    elif stale or not cur:
+        title,why='三地定价待核实','等待当天的加息概率。'
+    else:
+        if pending:
+            title=f'{len(confirmed)} 地已充分定价，{len(pending)} 地待核实'
+        elif len(confirmed)==3:
+            title='三地均已充分定价'
+        elif confirmed:
+            title='仅'+'、'.join(confirmed)+'已充分定价'
+        else:
+            title='三地均未充分定价'
+        if not hurdle:
+            why=f"1 月加息概率为 {cur['p']:g}%，未超过 95% 门槛。"
+        elif pending:
+            why='、'.join(pending)+'收盘数据待核实。'
+        elif len(confirmed)==3:
+            why='1 月加息概率超过 95%，三地股指均企稳。'
+        else:
+            why='、'.join(k for k in regions if k not in confirmed)+'尚未满足企稳条件。'
+    return dict(summary=title,reason=why,confirmed=confirmed,pending=pending)
+
+
 def assess(reports,series,now):
     stamp=now.astimezone(ZONE).strftime('%Y-%m-%d %H:%M')
     # Compare the latest available complete distribution for each separate publication day.
@@ -101,7 +148,8 @@ def assess(reports,series,now):
         state,note='watch','暂未触发三档提醒。'
     if state=='red' and gaps:
         note+='部分行情待补，红灯仅依据利率概率。'
-    return dict(checked=stamp,meeting=JAN,state=state,label=LABELS[state],note=note,
+    pricing=pricing_verdict(regions,metrics,cur,stale,stamp>=END)
+    return dict(checked=stamp,meeting=JAN,state=state,label=LABELS[state],note=note,pricing=pricing,
                 metrics=metrics,regions=regions,cur=cur,prev=prev,diff=diff,stale=stale,
                 red_threshold=RED,missing=gaps,peak=peak,tail=risk,prior_ok=prior_ok,
                 reports=obs[:15])

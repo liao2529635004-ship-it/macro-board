@@ -17,8 +17,21 @@ CSS = """<style>
 #fed-pricing .fnums b{font:600 21px/1.34 var(--fm);display:inline-block;margin-right:7px;color:#eff5ff}
 #fed-pricing .fnums b.frisk{color:var(--fl)}
 #fed-pricing .fnums small,#fed-pricing .fmuted{color:#9aabbe;font-size:11.5px}
-#fed-pricing .frow{display:grid;grid-template-columns:35px minmax(0,1.55fr) minmax(0,1fr) 43px;gap:3px;align-items:center;border-bottom:1px solid #27303a;padding:5px 0;font-size:12px}
-#fed-pricing .frow em{font-style:normal;text-align:right;color:#ced8e8}
+#fed-pricing .frow{display:block;border-bottom:1px solid #27303a;padding:5px 0;font-size:12px}
+#fed-pricing .frow em{font-style:normal;color:#b9c9db}
+#fed-pricing .fjudgement{border-left:3px solid #78aeff;padding:1px 0 1px 9px;margin:2px 0 10px}
+#fed-pricing .fjudgement strong{display:block;font-size:15px;color:#f1f6ff}
+#fed-pricing .fjudgement small{color:#c4d1e2;font-size:12px}
+#fed-pricing .fverdict{display:flex;align-items:center;justify-content:space-between;gap:5px}
+#fed-pricing .fverdict strong{font-size:12.5px;color:#e9f0fa}
+#fed-pricing .fverdict time{font-size:11px;color:#9aabbe}
+#fed-pricing .fverdict b{font-size:13px}
+#fed-pricing .fchanges{display:flex;flex-wrap:wrap;gap:0 8px;color:#b9c9db;font-size:11.5px}
+#fed-pricing .fchanges .fdatum:last-child{margin-left:auto}
+#fed-pricing .flead{margin:8px 0 1px}
+#fed-pricing .flead small{line-height:1.35}
+#fed-pricing .fdetailReason{margin:2px 0 4px;color:#a7b8ce}
+#fed-pricing .fverdict strong[data-ok="1"]{color:#41d6a0}
 #fed-pricing .fdim{color:#a7b8ce}
 #fed-pricing .fpos{color:#fa8888}#fed-pricing .fneg{color:#5acea2}
 #fed-pricing a{color:#89bdfd;text-decoration:none}#fed-pricing a:hover{text-decoration:underline}
@@ -28,8 +41,7 @@ CSS = """<style>
 #fed-pricing .fdesc{margin:6px 0;color:#b5c4d6;font-size:12px;line-height:1.6}
 #fed-pricing .fnums small{display:block}#fed-pricing .fnums span,#fed-pricing .fdatum{display:inline-block;white-space:nowrap}
 #fed-pricing h4{flex-wrap:wrap;gap:2px}
-@container (max-width:410px){#fed-pricing .frow{grid-template-columns:29px 1.18fr 1fr 39px}}
-@media(max-width:510px){#fed-pricing .fnums{padding:6px;gap:5px}#fed-pricing .frow{grid-template-columns:29px 1.13fr 1fr 39px}#fed-pricing .fnums small{display:block}}
+@media(max-width:510px){#fed-pricing .fnums{padding:6px;gap:5px}#fed-pricing .fnums small{display:block}}
 </style>"""
 def link(url,title):
     if not url.startswith('https://'):
@@ -57,7 +69,10 @@ def render(d):
     current=d.get('cur') if state!='done' else None
     metrics=d['metrics']
     label=LABELS[state]
-    inside=f'<div class="flead"><b class="flight">{label}</b><small>{escape(d["note"])}</small></div>'
+    verdict=d['pricing']
+    inside=f'''<div class="fjudgement"><strong>1 月加息 · {escape(verdict['summary'])}</strong>
+    <small>{escape(verdict['reason'])}</small></div>'''
+    warning=f'<div class="flead"><b class="flight">{label}</b><small>{escape(d["note"])}</small></div>'
     p=f"{current['p']:g}%" if current else '—'
     peak=d.get('peak') if current else None
     peak_name=('1 月单次' if peak=='1' else f'至 {peak} 月累计') if peak else '累计'
@@ -71,12 +86,16 @@ def render(d):
         color='fdim' if aux or not item or item['stale'] else 'fpos' if item['diff']>0 else 'fneg' if item['diff']<0 else 'fdim'
         detail=escape(NAMES[k]+' '+(item['day'] if item else '')+' '+stat(k,item))
         return f'<span class="fdatum" title="{detail}">{short[k]} <span class="{color}">{move(k,item)}</span></span>'
-    for region, keys, aux in REGIONS:
-        trend=d['regions'][region]['trend']
-        inside+=f'''<div class="frow"><b>{region}</b><div>{" ".join(ticker(k) for k in keys)}</div>
-         <div>{ticker(aux,True)}</div><em>{trend}</em></div>'''
-    dates=' · '.join(n+' '+(metrics[key]['day'][5:] if key in metrics else '待补') for n,key in (('美股','ixic'),('A股','csi'),('港股','hstech')))
-    inside+=f'<div class="fmuted" style="padding-top:6px">收盘日　{dates}</div>'
+    for region_name, keys, aux in REGIONS:
+        region=d['regions'][region_name]
+        trend=region['trend']
+        days={metrics[k]['day'][5:] for k in keys if k in metrics}
+        day=next(iter(days)) if len(days)==1 and trend!='待核实' else '待核实'
+        status=region['pricing']
+        inside+=f'''<div class="frow"><div class="fverdict"><b>{region_name} <time>{day}</time></b>
+         <em>{trend}</em><strong data-ok="{int(status=='已充分定价')}">{status}</strong></div>
+         <div class="fchanges">{"".join(ticker(k) for k in keys)}{ticker(aux,True)}</div></div>'''
+    inside+=warning
     when='引述 '+current['stamp'][5:] if current else '无当期引述'
     inside+=f'<details><summary>CME FedWatch · {when}　数据、来源与判定</summary>'
     inside+=f'<div class="fdesc">{link(CME,"CME FedWatch")}　{link(FOMC,"2027 年 1 月 27 日议息")}<br>概率取自公开快讯转述，时间为北京时间。各市场按当地日期使用最近收盘或已公布定盘。</div>'
@@ -86,6 +105,7 @@ def render(d):
             inside+=f'<div class="fobs"><div>{x["stamp"]} · {link(x["url"],x["name"])}<br>1 月加息 {x["p"]:g}% · {tails}</div></div>'
     for region,keys,aux in REGIONS:
         inside+=f'<div class="fdesc"><b>{region}</b>　{d["regions"][region]["trend"]} · {d["regions"][region]["context"]}</div>'
+        inside+=f'<div class="fdetailReason">{escape(d["regions"][region]["reason"])}</div>'
         for k in (*keys,aux):
             x=metrics.get(k)
             if not x:
@@ -94,7 +114,7 @@ def render(d):
             stamp=x['day']+(' · 滞后' if x['stale'] else '')
             inside+=f'''<div class="fobs"><div>{link(x['url'],NAMES[k])}<br><span class="fmuted">{escape(x['source'])} · {stamp}</span></div>
             <div style="text-align:right">{stat(k,x)}<br>{move(k,x)}</div></div>'''
-    inside+=f'''<div class="fdesc">红灯优先。1 月单次或截至随后两次会议已披露的累计加息 ≥ 50 bp 概率，任一达到 {RED:g}% 即亮红灯。各期限单独比较，不相加。未披露的期限不作估计。</div>
+    inside+=f'''<div class="fdesc">各地单独判断 1 月加息是否已充分定价，要求概率超过 95% 且当地股指企稳。红灯优先提示较大幅度或后续多次加息风险，单独判断。1 月单次或截至随后两次会议已披露的累计加息 ≥ 50 bp 概率，任一达到 {RED:g}% 即亮红灯。各期限单独比较，不相加。未披露的期限不作估计。</div>
     <div class="fdesc">绿灯要求 1 月加息概率严格超过 95%，三地指数当日和近 3 个交易日累计均不跌。黄灯要求加息概率较上一发布日上升，至少两个市场连续两日下跌。美股两项指数须同时满足。利率、汇率用于交叉观察。无触发或数据不足时保持灰灯。</div>
     <div class="fdesc">月度目标利率区间的市场隐含概率仅供观察，不能证明价格已完全反映风险。1 bp 为 0.01 个百分点。</div></details>'''
     return wrap(state,d['checked'],inside)
@@ -105,6 +125,7 @@ def wrap(state,stamp,body):
 <script>(()=>{{const el=document.currentScript.parentElement;
 function check(){{const now=new Date(Date.now()+28800000).toISOString().slice(0,16).replace('T',' ');
 if(now.slice(0,10)>el.dataset.checked.slice(0,10)||now>='{END}'){{const ended=now>='{END}';el.dataset.state=ended?'done':'missing';
+for(const node of el.querySelectorAll('.fjudgement,.fdetailReason,.fverdict strong'))node.style.display='none';
 el.querySelector('.flight').textContent=ended?'会议已结束':'上次快照';
 el.querySelector('.flead small').textContent='以下为历史观测，暂不作为当前提醒。';}}}}
 check();setInterval(check,60000)}})();</script></section>'''

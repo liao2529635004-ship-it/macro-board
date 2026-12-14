@@ -4,7 +4,7 @@ from fed_news import parse
 from fed_signal import assess, REGIONS, RED, NAMES, ZONE
 
 NOW=dt.datetime(2026,12,15,16,30,tzinfo=ZONE)
-def risk(p=96,tail=1,seq=(100,99,99,100),miss=(),stamp='2026-12-15 06:30',extra=None,now=NOW):
+def example(p=96,tail=1,seq=(100,99,99,100),miss=(),stamp='2026-12-15 06:30',extra=None,now=NOW):
     reports=[dict(stamp='2026-12-14 06:30',p=75,tail={'1':0,'3':3}),
              dict(stamp=stamp,p=p,tail=({'1':0,'3':tail} if extra is None else extra))]
     raw={}
@@ -13,7 +13,10 @@ def risk(p=96,tail=1,seq=(100,99,99,100),miss=(),stamp='2026-12-15 06:30',extra=
             days=(10,11,14,15) if k in ('csi','hstech','hibor') else (9,10,11,14)
             values=seq.get(k,(100,99,99,100)) if isinstance(seq,dict) else seq
             raw[k]=dict(rows=list(zip(['2026-12-%02d'%n for n in days],values)),url='',name='')
-    return assess(reports,raw,now)['state']
+    return assess(reports,raw,now)
+
+def risk(**kwargs):
+    return example(**kwargs)['state']
 
 class FedTest(unittest.TestCase):
     def test_green(self):
@@ -38,6 +41,27 @@ class FedTest(unittest.TestCase):
         self.assertEqual(risk(miss=['hibor'],tail=RED),'red')
         self.assertEqual(risk(extra={'1':0}),'missing')
         self.assertEqual(risk(now=dt.datetime(2027,1,28,3,tzinfo=ZONE)),'done')
+    def test_separate_pricing(self):
+        # A cumulative warning should not suppress a qualifying January verdict.
+        d=example(p=96,tail=RED,seq={'spx':[100,98,96,99]})
+        self.assertEqual(d['state'],'red')
+        self.assertEqual(d['pricing']['confirmed'],['A股','港股'])
+        self.assertEqual(d['regions']['美股']['pricing'],'未充分定价')
+        self.assertEqual(d['regions']['港股']['pricing'],'已充分定价')
+        self.assertEqual(example(p=95)['pricing']['summary'],'三地均未充分定价')
+        self.assertEqual(example(p=95.1)['pricing']['summary'],'三地均已充分定价')
+        self.assertEqual(example(p=80.4,tail=51.7)['pricing']['confirmed'],[])
+
+    def test_pending_versus_unpriced(self):
+        partial=example(miss=['ixic'])
+        self.assertEqual(partial['pricing']['pending'],['美股'])
+        self.assertEqual(partial['regions']['美股']['pricing'],'待核实')
+        self.assertEqual(partial['regions']['A股']['pricing'],'已充分定价')
+        stale=example(stamp='2026-12-14 09:00')
+        self.assertEqual(len(stale['pricing']['pending']),3)
+        closed=example(now=dt.datetime(2027,1,28,3,tzinfo=ZONE))
+        self.assertEqual(closed['regions']['港股']['pricing'],'已结束')
+
     def test_parser(self):
         def read(txt):
             return parse(dict(stamp='2026-12-15 07:35',name='test',url='https://example.com',text=txt))
