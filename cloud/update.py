@@ -2,6 +2,7 @@
 import datetime as dt
 from intraday import inject
 import manual
+import margin_ui
 import json
 import os
 from pathlib import Path
@@ -141,6 +142,7 @@ def publish_html(page, directory=STATE):
     data = json.loads(base.read_text()) if base.exists() else {}
     spot = directory / 'preview.json'
     quotes = json.loads(spot.read_text()) if spot.exists() else {}
+    page = margin_ui.upgrade(page, directory)
     (site / SLUG / 'index.html').write_text('<meta name="robots" content="noindex,nofollow">\n' + inject(page, data, quotes))
 
 
@@ -156,7 +158,7 @@ if __name__ == '__main__':
         page = (STATE / 'last-good.html').read_text()
         current = baseline()
         for key in ('ef-data', 'mh-data', 'vh-data'):
-            if chart(page, key) != chart(current, key):
+            if chart(page, key) != chart(current, key) and chart(margin_ui.upgrade(page, STATE), key) != chart(current, key):
                 raise RuntimeError('Cached charts differ from live charts')
         if re.search(r'class="eyebrow">([^<]+)', page)[1] != re.search(r'class="eyebrow">([^<]+)', current)[1]:
             raise RuntimeError('Cached report timestamp differs from live report')
