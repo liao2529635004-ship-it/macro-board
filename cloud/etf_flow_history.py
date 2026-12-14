@@ -325,6 +325,7 @@ def _assemble(cache):
     return {'groups':list(GROUPS), 'days':rows, 'sources':[
         ['上交所 · ETF基金规模（总份额）', SH_PAGE],
         ['深交所 · ETF规模（基金份额）', SZ_PAGE],
+        ['新浪财经 · ETF 日收盘价', 'https://finance.sina.com.cn/fund/quotes/510300/bc.shtml'],
         ['腾讯财经 · ETF 日收盘价', 'https://gu.qq.com/sh510300'],
         ['Tushare · 历史收盘价', PRICE_PAGE],
         ['Tushare · 基金基本信息', 'https://tushare.pro/document/2?doc_id=19'],

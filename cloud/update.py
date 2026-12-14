@@ -21,6 +21,28 @@ def run(*args):
     subprocess.run([sys.executable, *args], cwd=WORK, timeout=1200, check=True)
 
 
+def baseline():
+    # The deployed Pages artifact can be newer than the repository snapshot.
+    saved = (ROOT / SLUG / 'index.html').read_text()
+    if os.getenv('GITHUB_ACTIONS') == 'true':
+        import requests
+        owner, repo = os.environ['GITHUB_REPOSITORY'].split('/')
+        url = f'https://{owner.lower()}.github.io/{repo}/{SLUG}/'
+        try:
+            res = requests.get(url, timeout=20)
+            res.raise_for_status()
+            saved = res.content.decode('utf-8')
+        except requests.RequestException:
+            if not (STATE / 'last-good.html').exists():
+                raise
+            saved = (STATE / 'last-good.html').read_text()
+    return saved
+
+
+def chart(page, key):
+    return json.loads(re.search('id="' + key + '">(.*?)</script>', page, re.S)[1])
+
+
 def prepare():
     shutil.copytree(BUILD / 'seed', WORK, dirs_exist_ok=True)
     if STATE.exists():
@@ -30,21 +52,28 @@ def prepare():
     shutil.copyfile(ROOT / 'cloud/public_prices.py', WORK / 'public_prices.py')
     # GitHub may evict a cache. Recover the official observations from the published chart.
     import pandas as pd
-    saved = (ROOT / SLUG / 'index.html').read_text()
-    values = json.loads(re.search('id="vh-data">(.*?)</script>', saved, re.S)[1])
-    points = values['创业板综指']['p']
+    saved = baseline()
+    (WORK / 'previous.html').write_text(saved)
+    values = chart(saved, 'vh-data')
+
+    def restore(name, prior, columns):
+        observations = pd.DataFrame(values[name]['p'], columns=columns)
+        observations['日期'] = pd.to_datetime(observations['日期'])
+        merged = pd.concat([observations.dropna(subset=columns[:2]), prior])
+        return merged.drop_duplicates('日期', keep='last').sort_values('日期').reset_index(drop=True)
+
     path = WORK / 'chinext_official_ttm_hist.pkl'
+    restore('创业板综指', pd.read_pickle(path), ['日期', '滚动市盈率', '指数']).to_pickle(path)
+    path = WORK / 'overseas_val_hist.pkl'
     prior = pd.read_pickle(path)
-    observations = pd.DataFrame(points, columns=['日期', '滚动市盈率', '指数'])
-    observations['日期'] = pd.to_datetime(observations['日期'])
-    merged = pd.concat([observations.dropna(), prior]).drop_duplicates('日期', keep='last')
-    merged.sort_values('日期').to_pickle(path)
+    for name in prior:
+        prior[name] = restore(name, prior[name], ['日期', 'pe', 'px'])
+    pd.to_pickle(prior, path)
 
 
 def collect():
     run('astock_fetch.py')
-    run('usstock_all.py')
-    run('decision.py')
+    run(str(ROOT / 'cloud/us_ticker.py'))
     data = json.loads((WORK / 'astock_data.json').read_text())
     market_day = data['指数']['沪深300']['期']
     now = dt.datetime.now()
@@ -57,6 +86,7 @@ def collect():
         if now.time() < dt.time(15, 30) or attempt == 4:
             raise RuntimeError('Waiting for same-day Shanghai Gold Exchange data')
         time.sleep(360)
+    run('decision.py')
     run('astock_render2.py')
     run('merge_split.py')
     run('audit2.py', 'a_all.json', 'astock_board.html')
@@ -64,21 +94,24 @@ def collect():
 
 def stage():
     page = (WORK / 'astock_board.html').read_text()
-    previous = (ROOT / SLUG / 'index.html').read_text()
+    previous = (WORK / 'previous.html').read_text()
     for key in ('ef-data', 'mh-data', 'vh-data'):
-        pattern = 'id="' + key + '">(.*?)</script>'
-        new = json.loads(re.search(pattern, page, re.S)[1])
-        old = json.loads(re.search(pattern, previous, re.S)[1])
-        if key == 'ef-data' and new['asof'] < old['asof']:
-            raise RuntimeError('ETF coverage regressed')
-        if key != 'ef-data' and not set(old).issubset(new):
-            raise RuntimeError('Missing chart series')
+        new, old = chart(page, key), chart(previous, key)
+        if key == 'ef-data':
+            if new['asof'] < old['asof']:
+                raise RuntimeError('ETF coverage regressed')
+            continue
+        for name, prior in old.items():
+            points = new.get(name, {}).get('p', [])
+            if not points or points[-1][0] < prior['p'][-1][0]:
+                raise RuntimeError(f'Missing or stale chart series: {name}')
     site = ROOT / 'public'
     (site / SLUG).mkdir(parents=True, exist_ok=True)
     for name in ('index.html', 'robots.txt', '.nojekyll'):
         shutil.copyfile(ROOT / name, site / name)
     (site / SLUG / 'index.html').write_text('<meta name="robots" content="noindex,nofollow">\n' + page)
     STATE.mkdir(exist_ok=True)
+    (STATE / "last-good.html").write_text(page)
     for pattern in ('*.pkl', '*cache.json', 'astock_data.json', 'metals_data.json', 'usstock_data.json'):
         for path in WORK.glob(pattern):
             shutil.copyfile(path, STATE / path.name)

@@ -5,16 +5,23 @@ from concurrent.futures import ThreadPoolExecutor
 import time
 import requests
 
+SINA = 'https://quotes.sina.cn/cn/api/json_v2.php/CN_MarketDataService.getKLineData'
 ENDPOINT = 'https://web.ifzq.gtimg.cn/appstock/app/fqkline/get'
 
 
 def closes(symbol):
     for attempt in range(3):
         try:
-            result = requests.get(ENDPOINT, params={'param': symbol + ',day,,,160,'}, timeout=12)
-            result.raise_for_status()
-            rows = result.json()['data'][symbol]['day']
-            bars = {dt.date.fromisoformat(row[0]).strftime('%Y%m%d'): float(row[2]) for row in rows}
+            if attempt != 1:
+                result = requests.get(SINA, params={'symbol': symbol, 'scale': 240,
+                                                    'ma': 'no', 'datalen': 160}, timeout=12)
+                result.raise_for_status()
+                pairs = [(row['day'], row['close']) for row in result.json()]
+            else:
+                result = requests.get(ENDPOINT, params={'param': symbol + ',day,,,160,'}, timeout=12)
+                result.raise_for_status()
+                pairs = [(row[0], row[2]) for row in result.json()['data'][symbol]['day']]
+            bars = {dt.date.fromisoformat(day).strftime('%Y%m%d'): float(price) for day, price in pairs}
             if not bars or not all(math.isfinite(x) and x > 0 for x in bars.values()):
                 raise ValueError('Invalid price series')
             return bars
