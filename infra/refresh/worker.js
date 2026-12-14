@@ -57,9 +57,10 @@ export class Gate {
       else if(!this.env.GH_DISPATCH)result={state:'error',reason:'setup'};
       else {
         const list=(await gh(this.env,'/runs?branch=main&per_page=12')).workflow_runs;
-        const active=list.find(x=>x.status!=='completed');
-        const latest=list.find(x=>['schedule','workflow_dispatch'].includes(x.event));
-        const run=active||latest;
+        // A queued interface deployment must not mask an ongoing data refresh.
+        const updates=list.filter(x=>['schedule','workflow_dispatch'].includes(x.event));
+        const active=updates.find(x=>x.status==='in_progress')||updates.find(x=>x.status!=='completed');
+        const run=active||updates[0];
         const start=run?Date.parse(run.created_at):0;
         const recent=run&&now-start<WINDOW;
         if(active || (recent && (run.conclusion==='success'||now-start<300000)) || (!trigger&&run)){
