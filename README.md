@@ -12,6 +12,16 @@
 - 收盘后若[上海黄金交易所每日行情](https://www.sge.com.cn/sjzx/quotation_daily_new)尚未更新，手动刷新会暂时隐藏未核齐的金银报价与金银比，标明待更新。下次成功取到当日行情时恢复。定时发布继续等待金银收盘数据。
 - [原服务器入口](https://qxquantech.com/dashboard/risk) 单独运行，云端看板可独立使用。
 
+### 美联储加息与三地定价
+
+[查看信号灯](https://liao2529635004-ship-it.github.io/macro-board/mpqy6blpgusy/#fed-pricing) · [查看最新核验结果](https://liao2529635004-ship-it.github.io/macro-board/mpqy6blpgusy/fed.json)
+
+- 本轮跟踪 [2027 年 1 月 27 日的 FOMC 会议](https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm)。北京时间每天 16:30 由 Cloudflare Worker 请求一次云端刷新，复用已有的合并和审核流程。北京时间 2027 年 1 月 28 日 03:00 起，停止本次会前预警。原有 09:00 和 15:35 更新及访客重算也会检查本卡片。
+- 从明确标注 [CME FedWatch](https://www.cmegroup.com/markets/interest-rates/cme-fedwatch-tool.html) 的公开财经报道核对概率分布。每一组必须合计约 100%。只使用当天引述触发灯号，保留原文时间和链接。前次为前一发布日期可用的对照。1 月、3 月和 4 月分别代表截至该次会议的利率分布，同一路径可能出现在多个期限中，概率不可相加。
+- 红灯为已披露期限中至少一项累计加息 50 个基点以上（含）的概率达到 10%。红灯优先，直接依据利率分布判断。行情缺失会在卡片标记。绿灯要求 1 月加息概率大于 95%，三地指数单日及近三个交易日均不跌。黄灯要求 1 月加息概率较前一发布日上升，且至少两地连续两个交易日下跌。美股两项指数须同时满足。其他情况观察或待核实。阈值是本看板的观察规则。
+- 美债 2 年期、USD/CNH 和 1 个月 HIBOR 分别作为三地利率和汇率背景。各市场按当地时间筛除未收盘的日线。每项数据均有独立出处、日期和涨跌。页面不发送个人通知。
+- 运行 `python cloud/test_fed.py` 可离线验证阈值、数据缺失、过期和概率解析。
+
 ### 维护云端刷新服务
 
 Cloudflare Worker 配置和代码在 `infra/refresh/`。更新脚本后可在仓库根目录运行 `npx wrangler deploy -c infra/refresh/wrangler.jsonc`。服务通过单个 Durable Object 合并请求，固定调用本仓库 main 分支的看板工作流。浏览器只接收公开行情和任务状态。

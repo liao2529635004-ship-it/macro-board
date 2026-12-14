@@ -83,6 +83,15 @@ export class Gate {
   }
 }
 export default {
+  // UTC 08:30 = Shanghai 16:30, after the Hong Kong closing auction.
+  async scheduled(event,env){
+    if(event.scheduledTime >= Date.parse('2027-01-27T19:00:00Z'))return;
+    const gate=env.GATE.get(env.GATE.idFromName('macro-board-v1'));
+    const res=await gate.fetch('https://gate/refresh');
+    const result=await res.json();
+    if(!res.ok||!['running','success'].includes(result.state))throw Error('Daily FOMC refresh unavailable');
+    console.log('FOMC daily check',result.state,result.id);
+  },
   async fetch(request,env){
     const u=new URL(request.url),path=u.pathname;
     if(request.headers.get('Origin')!==ORIGIN||u.search||!['/refresh','/status','/breadth'].includes(path))
