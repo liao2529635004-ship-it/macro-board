@@ -1,6 +1,5 @@
 """Add user-initiated, read-only index quotes without changing audited observations."""
 from pathlib import Path
-import json
 import re
 
 HERE = Path(__file__).parent
@@ -29,8 +28,4 @@ def inject(page, data=None, quotes=None):
         html = html + '<div class="qx-preview">盘中试算 · ' + asof + ' 起的腾讯行情。指数、技术指标和四色灯使用未收盘价格，收盘版会重新计算。</div>'
         page = page.replace('仓位动作 · 四色灯', '仓位动作 · 四色灯（盘中试算）',1)
         page = page.replace('<th class="num">收盘</th>', '<th class="num">盘中价</th>', 1)
-    raw = {**data.get('指数', {}), **data.get('计算', {}).get('规模指数', {})}
-    histories = {k:v['近120日'][-61:] for k,v in raw.items() if k in
-                 ('上证50','沪深300','中证500','中证1000') and v and v.get('近120日')}
-    payload = json.dumps(histories, ensure_ascii=False, allow_nan=False).replace('<', r'\u003c')
-    return page.replace(TITLE, START + '<script type="application/json" id="qx-base">' + payload + '</script>' + html + END)
+    return page.replace(TITLE, START + html + END)

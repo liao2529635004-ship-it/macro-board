@@ -57,7 +57,7 @@
         value.append(delta);cell.append(value);cell.title='北京时间 '+time(stamp);return cell;
       });
       grid.replaceChildren(...items);previous=first;
-      updatePrices(values,first);
+      updatePrices(values);
       const link=node('a',tx?'腾讯财经':'东方财富');
       link.href=tx?'https://gu.qq.com/sh000001':'https://quote.eastmoney.com/zs000001.html';
       link.target='_blank';link.rel='noopener noreferrer';source.replaceChildren(link,' · 相对昨收　');
@@ -84,7 +84,6 @@
   const bridge='https://qx-risk-refresh.liao2529635004.workers.dev';
   const progress=document.getElementById('qx-progress'), activity=document.getElementById('qx-activity');
   const panel=name=>[...document.querySelectorAll('section.tp')].find(el=>el.querySelector('h4')?.textContent.includes(name));
-  const base=JSON.parse(document.getElementById('qx-base').textContent);
   const change=v=>(v>0?'+':'')+v.toFixed(2)+'%';
   let nextCheck, waiting=false;
   async function getState(endpoint){
@@ -110,7 +109,7 @@
       activity.textContent='涨跌分布已核至 '+data.asof+'。';
     }catch{activity.textContent='涨跌分布沿用卡片所示时间。'}
   }
-  function updatePrices(values,stamp){
+  function updatePrices(values){
     const live=Object.fromEntries(keys.map((k,i)=>[ids[k],values[i]]));
     for(const item of document.querySelectorAll('.tick>span')){
       const quote=live[item.querySelector('i')?.textContent];
@@ -120,25 +119,6 @@
       delta.textContent=change(quote[2]);delta.style.color=quote[2]>0?'#ef4b4b':quote[2]<0?'#25b56a':'#8a929b';
       item.title=time(quote[3]);
     }
-    const block=panel('规模风向标'),names=['上证50','沪深300','中证500','中证1000'];
-    const day=time(stamp).slice(0,10);
-    if(!block||!names.every(n=>base[n]?.length>=60&&base[n].at(-1)[0]<=day))return;
-    const series=names.map(name=>{
-      const history=base[name].filter(row=>row[0]<day).slice(-59).map(row=>row[1]);
-      if(history.length!==59||Math.abs(history.at(-1)-live[name][1])>.1)return null;
-      return [...history,live[name][0]].map(x=>100*(x/history[0]-1));
-    });
-    if(series.includes(null))return;
-    const lo=Math.min(...series.flat()),hi=Math.max(...series.flat()),y=v=>91-(v-lo)*86/(hi-lo||1);
-    block.querySelectorAll('polyline').forEach((line,i)=>{
-      line.setAttribute('points',series[i].map((v,j)=>(260*j/59).toFixed(1)+','+y(v).toFixed(1)).join(' '));
-    });
-    const zero=block.querySelector('line');
-    for(const attr of ['y1','y2'])zero.setAttribute(attr,y(0));
-    block.querySelectorAll('.lgd span').forEach((el,i)=>{el.textContent='■ '+names[i]+' '+change(live[names[i]][2])});
-    const tilt=live['中证1000'][2]-live['上证50'][2];
-    block.querySelector('.note').textContent='当日涨跌幅 · '+(tilt>0?'小票占优':tilt<0?'大票占优':'持平');
-    block.querySelector('h4 span').textContent=time(stamp).slice(5);
   }
   async function follow(start=false){
     clearTimeout(nextCheck);

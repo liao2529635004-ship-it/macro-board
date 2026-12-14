@@ -3,6 +3,7 @@ import datetime as dt
 from intraday import inject
 import manual
 import margin_ui
+import fed_panel
 import sge
 import json
 import os
@@ -160,6 +161,10 @@ def publish_html(page, directory=STATE):
     spot = directory / 'preview.json'
     quotes = json.loads(spot.read_text()) if spot.exists() else {}
     page = margin_ui.upgrade(page, directory)
+    target = site / SLUG / 'fed.json'
+    panel = fed_panel.build(directory, target)
+    page = fed_panel.replace(page, panel)
+    print('FedWatch section staged independently of the valuation and ETF charts')
     (site / SLUG / 'index.html').write_text('<meta name="robots" content="noindex,nofollow">\n' + inject(page, data, quotes))
 
 
