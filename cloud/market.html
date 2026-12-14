@@ -1,7 +1,9 @@
 <section id="qx-market" hidden aria-label="最新指数行情">
 <div class="qx-line"><strong>指数快照</strong><span role="status" id="qx-state" aria-live="polite"></span></div>
 <div id="qx-grid"></div>
-<small class="qx-note"><span id="qx-source"></span>刷新时获取行情并检查新版看板。估值、两融与 ETF 净申赎以各自截止日为准。<a href="https://github.com/liao2529635004-ship-it/macro-board/actions/workflows/risk-board.yml" target="_blank" rel="noopener noreferrer">管理员更新整份看板 ↗</a></small>
+<div class="qx-note"><strong id="qx-progress" role="status" aria-live="polite"></strong>
+<small><span id="qx-activity"></span>信用灯按最新公布的月度社融重算，四色灯、板块、两融和 ETF 按各自数据截止日更新。</small>
+<small>行情来自<span id="qx-source"></span><a href="https://legulegu.com/stockdata/market-activity" target="_blank" rel="noopener noreferrer">涨跌家数</a> · <a href="https://github.com/liao2529635004-ship-it/macro-board/actions/workflows/risk-board.yml" target="_blank" rel="noopener noreferrer">查看云端进度 ↗</a></small></div>
 </section>
 <script>
 (() => {
@@ -55,6 +57,7 @@
         value.append(delta);cell.append(value);cell.title='北京时间 '+time(stamp);return cell;
       });
       grid.replaceChildren(...items);previous=first;
+      updatePrices(values,first);
       const link=node('a',tx?'腾讯财经':'东方财富');
       link.href=tx?'https://gu.qq.com/sh000001':'https://quote.eastmoney.com/zs000001.html';
       link.target='_blank';link.rel='noopener noreferrer';source.replaceChildren(link,' · 相对昨收　');
@@ -67,18 +70,111 @@
   async function checkReport(){
     if(location.protocol!=='https:')return;
     try{
-      const r=await fetch(location.pathname,{cache:'no-cache',credentials:'omit'});
+      const r=await fetch(location.pathname,{cache:'no-store',credentials:'omit'});
       if(!r.ok)return;
       const stamp=(await r.text()).match(/class="eyebrow">(\d{4}-\d{2}-\d{2} \d{2}:\d{2})/);
       if(stamp && stamp[1]>document.querySelector('header .eyebrow').textContent.slice(0,16)){
         const url=new URL(location.href);
         if(url.searchParams.get('report')===stamp[1])return;
         url.searchParams.set('report',stamp[1]);url.hash='qx-market';
-        location.replace(url.href);
+        location.replace(url.href);return true;
       }
     }catch{ /* Index quotes can still be used if Pages is temporarily unavailable. */ }
   }
-  button.addEventListener('click',()=>{refresh();checkReport()});
-  if(location.hash==='#qx-market')refresh();
+  const bridge='https://qx-risk-refresh.liao2529635004.workers.dev';
+  const progress=document.getElementById('qx-progress'), activity=document.getElementById('qx-activity');
+  const panel=name=>[...document.querySelectorAll('section.tp')].find(el=>el.querySelector('h4')?.textContent.includes(name));
+  const base=JSON.parse(document.getElementById('qx-base').textContent);
+  const change=v=>(v>0?'+':'')+v.toFixed(2)+'%';
+  let nextCheck, waiting=false;
+  async function getState(endpoint){
+    const abort=new AbortController(),timer=setTimeout(()=>abort.abort(),20000);
+    try{
+      const response=await fetch(bridge+'/'+endpoint,{method:endpoint==='refresh'?'POST':'GET',
+        credentials:'omit',cache:'no-store',signal:abort.signal});
+      if(!response.ok)throw Error('刷新服务暂时不可用');
+      return await response.json();
+    }finally{clearTimeout(timer)}
+  }
+  async function updateBreadth(){
+    try{
+      const data=await getState('breadth');
+      const block=panel('涨跌分布'),stamp=block.querySelector('h4 span'),bars=block.querySelectorAll('.bars .bc');
+      if(data.state!=='ready'||bars.length!==4||data.values.length!==4||!data.values.every(Number.isInteger)||data.asof<stamp.textContent)throw Error();
+      const max=Math.max(1,...data.values);
+      bars.forEach((bar,i)=>{
+        bar.querySelector('b').textContent=data.values[i].toLocaleString('en-US');
+        bar.querySelector('i').style.height=Math.max(3,Math.round(86*data.values[i]/max))+'px';
+      });
+      stamp.textContent=data.asof;
+      activity.textContent='涨跌分布已核至 '+data.asof+'。';
+    }catch{activity.textContent='涨跌分布沿用卡片所示时间。'}
+  }
+  function updatePrices(values,stamp){
+    const live=Object.fromEntries(keys.map((k,i)=>[ids[k],values[i]]));
+    for(const item of document.querySelectorAll('.tick>span')){
+      const quote=live[item.querySelector('i')?.textContent];
+      if(!quote)continue;
+      const delta=item.querySelector('b');
+      item.replaceChildren(item.querySelector('i'),' '+quote[0].toFixed(2)+' ',delta);
+      delta.textContent=change(quote[2]);delta.style.color=quote[2]>0?'#ef4b4b':quote[2]<0?'#25b56a':'#8a929b';
+      item.title=time(quote[3]);
+    }
+    const block=panel('规模风向标'),names=['上证50','沪深300','中证500','中证1000'];
+    const day=time(stamp).slice(0,10);
+    if(!block||!names.every(n=>base[n]?.length>=60&&base[n].at(-1)[0]<=day))return;
+    const series=names.map(name=>{
+      const history=base[name].filter(row=>row[0]<day).slice(-59).map(row=>row[1]);
+      if(history.length!==59||Math.abs(history.at(-1)-live[name][1])>.1)return null;
+      return [...history,live[name][0]].map(x=>100*(x/history[0]-1));
+    });
+    if(series.includes(null))return;
+    const lo=Math.min(...series.flat()),hi=Math.max(...series.flat()),y=v=>91-(v-lo)*86/(hi-lo||1);
+    block.querySelectorAll('polyline').forEach((line,i)=>{
+      line.setAttribute('points',series[i].map((v,j)=>(260*j/59).toFixed(1)+','+y(v).toFixed(1)).join(' '));
+    });
+    const zero=block.querySelector('line');
+    for(const attr of ['y1','y2'])zero.setAttribute(attr,y(0));
+    block.querySelectorAll('.lgd span').forEach((el,i)=>{el.textContent='■ '+names[i]+' '+change(live[names[i]][2])});
+    const tilt=live['中证1000'][2]-live['上证50'][2];
+    block.querySelector('.note').textContent='当日涨跌幅 · '+(tilt>0?'小票占优':tilt<0?'大票占优':'持平');
+    block.querySelector('h4 span').textContent=time(stamp).slice(5);
+  }
+  async function follow(start=false){
+    clearTimeout(nextCheck);
+    const before=document.querySelector('header .eyebrow').textContent.slice(0,16);
+    if(start)progress.textContent='正在请求整份看板更新…';
+    try{
+      const r=await getState(start?'refresh':'status');
+      if(r.state==='running'){
+        waiting=true;
+        const elapsed=Math.max(0,Math.floor((Date.now()-r.start)/60000));
+        progress.textContent='整份看板正在取数和审核'+(elapsed?' · 已用 '+elapsed+' 分钟':'')+'。同一轮请求已合并，完成后自动载入。';
+        nextCheck=setTimeout(()=>follow(false),25000);
+        return;
+      }
+      waiting=false;
+      if(r.state==='success'){
+        if(await checkReport())return;
+        if(before>=time(r.start).slice(0,16)){
+          progress.textContent='当前是本轮已审核版本，20 分钟内重复请求共用结果。';
+        }else if(Date.now()-r.start<75*60000){
+          progress.textContent='重算已完成，正在等待网页发布…';
+          nextCheck=setTimeout(()=>follow(false),20000);
+        }else progress.textContent='尚未取得新版本，请再次刷新。';
+      }else{
+        progress.textContent='本轮未成功发布，暂时保留上次审核结果。';
+        await checkReport();
+      }
+    }catch{
+      progress.textContent=waiting?'进度查询暂时中断，稍后自动重试。':'未能确认云端重算，请稍后重试。';
+      if(waiting)nextCheck=setTimeout(()=>follow(false),35000);
+      await checkReport();
+    }
+  }
+  button.addEventListener('click',()=>{refresh();updateBreadth();follow(true)});
+  if(location.hash==='#qx-market'){
+    refresh();updateBreadth();progress.textContent='已载入云端审核通过的整份看板。';
+  }
 })();
 </script>

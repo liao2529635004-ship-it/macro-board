@@ -1,6 +1,7 @@
 """Run the existing collector in a fresh workspace and stage only the audited public view."""
 import datetime as dt
 from intraday import inject
+import manual
 import json
 import os
 from pathlib import Path
@@ -47,7 +48,7 @@ def chart(page, key):
 def prepare():
     shutil.copytree(BUILD / 'seed', WORK, dirs_exist_ok=True)
     if STATE.exists():
-        shutil.copytree(STATE, WORK, dirs_exist_ok=True)
+        shutil.copytree(STATE, WORK, dirs_exist_ok=True, ignore=shutil.ignore_patterns('preview.json'))
     shutil.copytree(BUILD / 'pipeline', WORK, dirs_exist_ok=True)
     shutil.copyfile(ROOT / 'cloud/etf_flow_history.py', WORK / 'etf_flow_history.py')
     shutil.copyfile(ROOT / 'cloud/public_prices.py', WORK / 'public_prices.py')
@@ -73,10 +74,17 @@ def prepare():
 
 
 def collect():
+    if os.getenv('GITHUB_EVENT_NAME') == 'workflow_dispatch':
+        manual.prepare_manual(WORK, dt.datetime.now())
+    previous = json.loads((WORK / 'astock_data.json').read_text())
     run('astock_fetch.py')
     run(str(ROOT / 'cloud/us_ticker.py'))
     data = json.loads((WORK / 'astock_data.json').read_text())
+    manual.check(data, previous)
     market_day = data['指数']['沪深300']['期']
+    if (WORK / 'preview.json').exists():
+        # Gold and silver settlement need not arrive before the intraday equity quote.
+        market_day = data['指数']['沪深300']['近120日'][-2][0]
     now = dt.datetime.now()
     for attempt in range(5):
         run('metals_fetch.py')
@@ -84,7 +92,7 @@ def collect():
         days = [(metals['金银'].get(k) or {}).get('期', '') for k in ('黄金', '白银')]
         if min(days) >= market_day:
             break
-        if now.time() < dt.time(15, 30) or attempt == 4:
+        if now.time() < dt.time(15) or attempt == 4:
             raise RuntimeError('Waiting for same-day Shanghai Gold Exchange data')
         time.sleep(360)
     run('decision.py')
@@ -106,24 +114,34 @@ def stage():
             points = new.get(name, {}).get('p', [])
             if not points or points[-1][0] < prior['p'][-1][0]:
                 raise RuntimeError(f'Missing or stale chart series: {name}')
-    publish_html(page)
+    publish_html(page, WORK)
     STATE.mkdir(exist_ok=True)
     (STATE / "last-good.html").write_text(page)
     for pattern in ('*.pkl', '*cache.json', 'astock_data.json', 'metals_data.json', 'usstock_data.json'):
         for path in WORK.glob(pattern):
+            if (WORK / 'preview.json').exists() and path.name in ('four_hist.pkl','turnover_hist.pkl'):
+                continue
             shutil.copyfile(path, STATE / path.name)
+    if (WORK / 'preview.json').exists():
+        shutil.copyfile(WORK / 'preview.json', STATE / 'preview.json')
+        return
+    (STATE / 'preview.json').unlink(missing_ok=True)
     archive = STATE / 'archive'
     archive.mkdir(exist_ok=True)
     for p in sorted((WORK / 'archive').glob('decision_*.json'))[-2:]:
         shutil.copyfile(p, archive / p.name)
 
 
-def publish_html(page):
+def publish_html(page, directory=STATE):
     site = ROOT / 'public'
     (site / SLUG).mkdir(parents=True, exist_ok=True)
     for name in ('index.html', 'robots.txt', '.nojekyll'):
         shutil.copyfile(ROOT / name, site / name)
-    (site / SLUG / 'index.html').write_text('<meta name="robots" content="noindex,nofollow">\n' + inject(page))
+    base = directory / 'astock_data.json'
+    data = json.loads(base.read_text()) if base.exists() else {}
+    spot = directory / 'preview.json'
+    quotes = json.loads(spot.read_text()) if spot.exists() else {}
+    (site / SLUG / 'index.html').write_text('<meta name="robots" content="noindex,nofollow">\n' + inject(page, data, quotes))
 
 
 def template_change():
