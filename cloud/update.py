@@ -1,5 +1,6 @@
 """Run the existing collector in a fresh workspace and stage only the audited public view."""
 import datetime as dt
+from intraday import inject
 import json
 import os
 from pathlib import Path
@@ -105,11 +106,7 @@ def stage():
             points = new.get(name, {}).get('p', [])
             if not points or points[-1][0] < prior['p'][-1][0]:
                 raise RuntimeError(f'Missing or stale chart series: {name}')
-    site = ROOT / 'public'
-    (site / SLUG).mkdir(parents=True, exist_ok=True)
-    for name in ('index.html', 'robots.txt', '.nojekyll'):
-        shutil.copyfile(ROOT / name, site / name)
-    (site / SLUG / 'index.html').write_text('<meta name="robots" content="noindex,nofollow">\n' + page)
+    publish_html(page)
     STATE.mkdir(exist_ok=True)
     (STATE / "last-good.html").write_text(page)
     for pattern in ('*.pkl', '*cache.json', 'astock_data.json', 'metals_data.json', 'usstock_data.json'):
@@ -121,7 +118,33 @@ def stage():
         shutil.copyfile(p, archive / p.name)
 
 
+def publish_html(page):
+    site = ROOT / 'public'
+    (site / SLUG).mkdir(parents=True, exist_ok=True)
+    for name in ('index.html', 'robots.txt', '.nojekyll'):
+        shutil.copyfile(ROOT / name, site / name)
+    (site / SLUG / 'index.html').write_text('<meta name="robots" content="noindex,nofollow">\n' + inject(page))
+
+
+def template_change():
+    if os.getenv('GITHUB_EVENT_NAME') != 'push':
+        return False
+    event = json.loads(Path(os.environ['GITHUB_EVENT_PATH']).read_text())
+    return event['head_commit']['message'].startswith('[ui] ')
+
+
 if __name__ == '__main__':
-    prepare()
-    collect()
-    stage()
+    if template_change() and (STATE / 'last-good.html').exists():
+        page = (STATE / 'last-good.html').read_text()
+        current = baseline()
+        for key in ('ef-data', 'mh-data', 'vh-data'):
+            if chart(page, key) != chart(current, key):
+                raise RuntimeError('Cached charts differ from live charts')
+        if re.search(r'class="eyebrow">([^<]+)', page)[1] != re.search(r'class="eyebrow">([^<]+)', current)[1]:
+            raise RuntimeError('Cached report timestamp differs from live report')
+        print('Only updating the interface on the last audited snapshot')
+        publish_html(page)
+    else:
+        prepare()
+        collect()
+        stage()
