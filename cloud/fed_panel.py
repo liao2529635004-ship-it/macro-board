@@ -3,7 +3,7 @@ from html import escape
 from pathlib import Path
 import re
 import datetime as dt
-from fed_signal import collect, save, NAMES, REGIONS, LABELS, ZONE, RED
+from fed_signal import collect, save, NAMES, REGIONS, LABELS, ZONE, RED, signed_pct
 from fed_news import CME, FOMC, END
 
 CSS = """<style>
@@ -30,7 +30,6 @@ CSS = """<style>
 #fed-pricing .fchanges .fdatum:last-child{margin-left:auto}
 #fed-pricing .flead{margin:8px 0 1px}
 #fed-pricing .flead small{line-height:1.35}
-#fed-pricing .fdetailReason{margin:2px 0 4px;color:#a7b8ce}
 #fed-pricing .fverdict strong[data-ok="1"]{color:#41d6a0}
 #fed-pricing .fdim{color:#a7b8ce}
 #fed-pricing .fpos{color:#fa8888}#fed-pricing .fneg{color:#5acea2}
@@ -42,6 +41,18 @@ CSS = """<style>
 #fed-pricing .fnums small{display:block}#fed-pricing .fnums span,#fed-pricing .fdatum{display:inline-block;white-space:nowrap}
 #fed-pricing h4{flex-wrap:wrap;gap:2px}
 @media(max-width:510px){#fed-pricing .fnums{padding:6px;gap:5px}#fed-pricing .fnums small{display:block}}
+#fed-pricing .freason{font-size:12px;color:#c5d6ea;margin-top:2px}
+#fed-pricing .fcriteria{margin-top:2px;font-size:12px;line-height:1.55;color:#c5d0df}
+#fed-pricing .fcriteria summary{font-size:11.5px;width:fit-content;min-height:18px}
+#fed-pricing .fcriteria[open]{padding:6px 8px;background:#101720;border:1px solid #2a394b;border-radius:5px;margin-top:4px}
+#fed-pricing .fcheck,#fed-pricing .fline{display:flex;align-items:center;justify-content:space-between;gap:4px;flex-wrap:wrap}
+#fed-pricing .fcheck{color:#eef4fc;padding-top:6px;margin-top:6px;border-top:1px solid #283646;margin-bottom:3px}
+#fed-pricing .fline{margin-bottom:3px}
+#fed-pricing .fline b{margin-left:auto;font-family:var(--fm);font-weight:500;color:#dce7f5}
+#fed-pricing .ftest{color:#f4c879;font-size:11.5px;min-width:42px;text-align:right}
+#fed-pricing .ftest[data-pass="1"]{color:#65d7ae}
+#fed-pricing .fcriteria .fmuted{margin-top:5px}
+#fed-pricing .frow{padding:7px 0}
 </style>"""
 def link(url,title):
     if not url.startswith('https://'):
@@ -64,6 +75,34 @@ def move(key,v):
     return f'{value:+.2f}{unit}'
 
 
+def criteria(region,market):
+    if 'index_rule' not in region:
+        return ''
+    def badge(ok):
+        word='已达标' if ok else '未达标' if ok is False else '待核实'
+        return f'<span class="ftest" data-pass="{int(bool(ok))}">{word}</span>'
+    out=f'''<details class="fcriteria"><summary aria-label="{escape(market)}判断标准与依据"><span>判断标准与依据</span></summary>
+    <div class="fcheck"><b>加息概率 &gt; 95%</b>{badge(region['probability_pass'])}</div>
+    <div>{escape(region['probability_reason'])}</div>
+    <div class="fcheck"><b>单日、近 3 个交易日涨跌幅均 ≥ 0%</b></div>
+    <div>{escape(region['index_rule'])}</div>'''
+    for row in region['checks']:
+        margin=row['margin']
+        gap=f"高出 {margin:,.2f} 点" if margin>0 else f"低了 {-margin:,.2f} 点" if margin<0 else '恰好达标'
+        out+=f'''<div class="fcheck"><b>{escape(row['name'])} · {row['day'][5:]} 收盘 {row['close']:,.2f}</b></div>
+        <div class="fline"><span>较前收 {row['prior_close']:,.2f}</span><b>{escape(signed_pct(row['daily']))}</b>{badge(row['daily_pass'])}</div>
+        <div class="fline"><span>较 {row['base'][5:]} 的 {row['three_close']:,.2f}</span><b>{escape(signed_pct(row['three']))}</b>{badge(row['three_pass'])}</div>
+        <div>本次收盘需至少 {row['required']:,.2f} 点，实际{gap}。</div>'''
+    if not region['checks']:
+        out+='<div>收盘数据尚未核齐，暂不比较。</div>'
+    if region.get('timing_note'):
+        out+=f'<div class="fmuted">{escape(region["timing_note"])}</div>'
+    out+=f'''<div class="fcheck"><b>利率或汇率的交叉验证</b></div>
+    <div>{escape(region['aux_rule'])}</div><div>{escape(region['aux_reason'])}</div>
+    <div class="fmuted">辅助指标不单独决定定价结论。比较点位随交易日滚动。</div></details>'''
+    return out
+
+
 def render(d):
     state=d['state']
     current=d.get('cur') if state!='done' else None
@@ -81,11 +120,16 @@ def render(d):
     inside+=f'''<div class="fnums"><div>1 月加息概率<br><b>{p}</b><small>{delta}</small></div>
     <div>{peak_name} ≥ 50 bp<br><b class="frisk">{risk}</b><small>预警线 {RED:g}%</small></div></div>'''
     short={'ixic':'纳综','spx':'标普','hstech':'恒生科技','csi':'沪深300','cnh':'USD/CNH','hibor':'HIBOR','us2y':'美债2Y'}
-    def ticker(k,aux=False):
+    def ticker(k,reference_day=None):
+        aux=reference_day is not None
         item=metrics.get(k)
         color='fdim' if aux or not item or item['stale'] else 'fpos' if item['diff']>0 else 'fneg' if item['diff']<0 else 'fdim'
         detail=escape(NAMES[k]+' '+(item['day'] if item else '')+' '+stat(k,item))
-        return f'<span class="fdatum" title="{detail}">{short[k]} <span class="{color}">{move(k,item)}</span></span>'
+        if aux and item and item['day'][5:]!=reference_day:
+            detail_day=' '+item['day'][5:]
+        else:
+            detail_day=''
+        return f'<span class="fdatum" title="{detail}">{short[k]}{detail_day} <span class="{color}">{move(k,item)}</span></span>'
     for region_name, keys, aux in REGIONS:
         region=d['regions'][region_name]
         trend=region['trend']
@@ -94,7 +138,8 @@ def render(d):
         status=region['pricing']
         inside+=f'''<div class="frow"><div class="fverdict"><b>{region_name} <time>{day}</time></b>
          <em>{trend}</em><strong data-ok="{int(status=='已充分定价')}">{status}</strong></div>
-         <div class="fchanges">{"".join(ticker(k) for k in keys)}{ticker(aux,True)}</div></div>'''
+         <div class="fchanges">{"".join(ticker(k) for k in keys)}{ticker(aux,day)}</div>
+         <div class="freason">{escape(region['reason'])}</div>{criteria(region,region_name)}</div>'''
     inside+=warning
     when='引述 '+current['stamp'][5:] if current else '无当期引述'
     inside+=f'<details><summary>CME FedWatch · {when}　数据、来源与判定</summary>'
@@ -105,7 +150,6 @@ def render(d):
             inside+=f'<div class="fobs"><div>{x["stamp"]} · {link(x["url"],x["name"])}<br>1 月加息 {x["p"]:g}% · {tails}</div></div>'
     for region,keys,aux in REGIONS:
         inside+=f'<div class="fdesc"><b>{region}</b>　{d["regions"][region]["trend"]} · {d["regions"][region]["context"]}</div>'
-        inside+=f'<div class="fdetailReason">{escape(d["regions"][region]["reason"])}</div>'
         for k in (*keys,aux):
             x=metrics.get(k)
             if not x:
@@ -125,7 +169,7 @@ def wrap(state,stamp,body):
 <script>(()=>{{const el=document.currentScript.parentElement;
 function check(){{const now=new Date(Date.now()+28800000).toISOString().slice(0,16).replace('T',' ');
 if(now.slice(0,10)>el.dataset.checked.slice(0,10)||now>='{END}'){{const ended=now>='{END}';el.dataset.state=ended?'done':'missing';
-for(const node of el.querySelectorAll('.fjudgement,.fdetailReason,.fverdict strong'))node.style.display='none';
+for(const node of el.querySelectorAll('.fjudgement,.freason,.fcriteria,.fverdict strong'))node.style.display='none';
 el.querySelector('.flight').textContent=ended?'会议已结束':'上次快照';
 el.querySelector('.flead small').textContent='以下为历史观测，暂不作为当前提醒。';}}}}
 check();setInterval(check,60000)}})();</script></section>'''

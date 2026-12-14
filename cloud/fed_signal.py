@@ -30,36 +30,128 @@ def summarize(series,now):
         rate=k in ('us2y','hibor')
         end=_limit(k,now)
         diff=round((last-prev)*100 if rate else (last/prev-1)*100,6)
-        info[k]=dict(value=last,day=day,diff=diff,three=round((last/back-1)*100,5),
+        info[k]=dict(value=last,day=day,prior_close=prev,three_close=back,three_day=rows[-4][0],diff=diff,three=round((last/back-1)*100,5),
                      stale=weekdays(day,end)>int(k=='hibor') or day>end.isoformat(),
                      rising=last>prev,steady=last>=prev and last>=back,down=last<prev<prev2,
                      url=item['url'],source=item['name'])
     return info
 
 
+AUX_RULES = {
+    'us2y': ('短端美债收益率', '收益率上行时，观察两项美股指数能否同时守住前收盘和三日前的点位。', '短端收益率上升', '短端收益率回落'),
+    'cnh': ('离岸汇率', '美元兑离岸人民币上升表示人民币走弱，此时看沪深 300 能否保持企稳。', '离岸人民币走弱', '离岸人民币走强'),
+    'hibor': ('港元拆息', '一个月 HIBOR 上升表示港元短期拆息提高，此时看恒生科技能否保持企稳。', '港元拆息上升', '港元拆息回落')
+}
+INDEX_RULES = {
+    '美股':'纳斯达克综合与标普 500 必须同时满足两个条件，单个指数反弹不算整体企稳。',
+    'A股':'沪深 300 同时满足两个条件，才判定 A 股企稳。',
+    '港股':'恒生科技同时满足两个条件，才判定港股科技板块企稳。它代表本看板跟踪的港股表现。'
+}
+
+
+def explain_market(name,keys,aux,region,metrics,cur,stale,ended):
+    """Give every market the same probability test, plus its own observed closes and context."""
+    if ended:
+        region.update(reason='议息窗口已结束，暂停定价判断。',checks=[])
+        return
+    valid=bool(cur) and not stale
+    probability=cur['p'] if valid else None
+    passed=probability>95 if valid else None
+    if not valid:
+        ptext='当日概率待核实。'
+    elif passed:
+        ptext=f'1 月加息概率 {probability:g}%，已超过 95%。'
+    elif probability==95:
+        ptext='1 月加息概率恰好为 95%，须严格超过才达标。'
+    else:
+        ptext=f'1 月加息概率 {probability:g}%，距 95% 还差 {95-probability:.4g} 个百分点，须超过该线。'
+    details=[]
+    aligned=region['trend']!='待核实'
+    for key in keys:
+        x=metrics.get(key)
+        if not x or x['stale'] or not aligned:
+            continue
+        required=max(x['prior_close'],x['three_close'])
+        details.append(dict(key=key,name=NAMES[key],close=x['value'],day=x['day'],
+                            daily=x['diff'],three=x['three'],daily_pass=x['value']>=x['prior_close'],
+                            three_pass=x['value']>=x['three_close'],base=x['three_day'],
+                            prior_close=x['prior_close'],three_close=x['three_close'],
+                            required=required,margin=round(x['value']-required,6)))
+    steady=region['trend']=='企稳'
+    if not aligned:
+        reason='指数收盘数据缺失、过期或日期不一致，暂停判断。'
+    elif not valid:
+        reason='缺少当日概率快讯，仅显示指数表现。'
+    elif steady:
+        if len(keys)>1:
+            movement='两指数单日、近 3 日均未下跌'
+        else:
+            x=details[0]
+            movement=f"近 3 日 {signed_pct(x['three'])}，单日也未下跌"
+        reason=movement+('，概率也已达标。' if passed else '，仅概率未达标。')
+    else:
+        names={'ixic':'纳综','spx':'标普','csi':'沪深 300','hstech':'恒生科技'}
+        def missed(field):
+            bad=[names[x['key']] for x in details if not x[field]]
+            return '两指数' if len(bad)==2 else '、'.join(bad)
+        one,three=missed('daily_pass'),missed('three_pass')
+        if one and one==three:
+            reason=one+'单日和近 3 日均下跌'
+        elif one and three:
+            reason=f'{one}单日下跌，{three}近 3 日仍下跌'
+        elif three:
+            reason=f'{three}单日止跌，近 3 日仍下跌'
+        else:
+            reason=f'{one}单日下跌，企稳条件未满足'
+        reason+= '，概率已过线。' if passed else '，概率也未过线。'
+    a=metrics.get(aux)
+    title,guide,up,down=AUX_RULES[aux]
+    if not a or a['stale']:
+        cross=f'{title}数据待补，暂不作交叉验证。'
+    else:
+        diff=a['diff']
+        desc=up if diff>0 else down if diff<0 else title+'持平'
+        delta=signed_pct(diff) if aux=='cnh' else f'{diff:+.2f} bp'
+        cross=f"{NAMES[aux]}（{a['day'][5:]}）{delta}，{desc}。"
+        if not aligned or a['day']!=details[0]['day']:
+            cross+='日期未对齐，仅作背景参考。'
+        elif diff>0:
+            cross+=('同期股指仍企稳。' if steady else '同期股指未企稳，不能单凭同向变化判断原因。')
+        elif diff<0:
+            cross+=('股指企稳时压力有所缓和，仍需观察压力回升时的表现。' if steady else '即便这一压力有所缓和，股指仍未企稳。')
+    region.update(reason=reason,checks=details,probability_pass=passed,probability_reason=ptext,
+                  index_rule=INDEX_RULES[name],aux_rule=guide,aux_reason=cross)
+
+
+def signed_pct(n):
+    if 0<abs(n)<0.005:
+        return '涨幅不足 0.005%' if n>0 else '跌幅不足 0.005%'
+    return f'{n:+.2f}%' if n else '0.00%'
+
+
 def pricing_verdict(regions, metrics, cur, stale, ended):
     """Assess January separately from the cumulative >=50bp risk warning."""
     hurdle = cur is not None and cur['p'] > 95
     confirmed, pending = [], []
-    for name, keys, _ in REGIONS:
+    for name, keys, aux in REGIONS:
         region = regions[name]
         trend = region['trend']
         if ended:
-            verdict,reason='已结束','1 月会前判断已经结束。'
+            verdict='已结束'
         elif stale or not cur or trend == '待核实':
-            verdict,reason='待核实','等待当日概率快讯或有效收盘数据。'
+            verdict='待核实'
             pending.append(name)
         else:
             steady = trend == '企稳'
             verdict = '已充分定价' if hurdle and steady else '未充分定价'
             if hurdle and steady:
                 confirmed.append(name)
-            returns='、'.join(f"{NAMES[k]} {metrics[k]['three']:+.2f}%" for k in keys)
-            basis = '单日和近三日均未下跌' if steady else '尚未满足企稳条件'
-            reason = f'近三个交易日，{returns}，{basis}。'
-            if not hurdle:
-                reason+='1 月加息概率未超过 95%。'
-        region.update(pricing=verdict,reason=reason)
+        region['pricing']=verdict
+        explain_market(name,keys,aux,region,metrics,cur,stale,ended)
+        if not ended and not stale and cur and region['checks']:
+            day=region['checks'][0]['day']
+            if day<cur['stamp'][:10]:
+                region['timing_note']='本次股市收盘日早于快讯发布日期，无法据此判断快讯发布后的市场反应。'
     if ended:
         title,why='1 月会议已结束','会前判断已停止。'
     elif stale or not cur:
@@ -149,6 +241,11 @@ def assess(reports,series,now):
     if state=='red' and gaps:
         note+='部分行情待补，红灯仅依据利率概率。'
     pricing=pricing_verdict(regions,metrics,cur,stale,stamp>=END)
+    if not stale and stamp<END and prev and diff is not None:
+        direction='上升' if diff>0 else '下降' if diff<0 else '持平'
+        change=(f"{direction} {abs(diff):g} 个百分点" if diff else direction)
+        for region in regions.values():
+            region['probability_reason']=f"较 {prev['stamp'][5:10]} 的 {prev['p']:g}% {change}。"+region['probability_reason']
     return dict(checked=stamp,meeting=JAN,state=state,label=LABELS[state],note=note,pricing=pricing,
                 metrics=metrics,regions=regions,cur=cur,prev=prev,diff=diff,stale=stale,
                 red_threshold=RED,missing=gaps,peak=peak,tail=risk,prior_ok=prior_ok,

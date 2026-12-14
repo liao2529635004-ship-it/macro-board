@@ -62,6 +62,26 @@ class FedTest(unittest.TestCase):
         closed=example(now=dt.datetime(2027,1,28,3,tzinfo=ZONE))
         self.assertEqual(closed['regions']['港股']['pricing'],'已结束')
 
+    def test_per_market_reasons(self):
+        data=example(p=80.4,seq={'ixic':[100,96,92,98],'csi':[100,105,99,100]})
+        us=data['regions']['美股']
+        self.assertEqual(us['checks'][0]['margin'],-2)
+        self.assertTrue(us['checks'][0]['daily_pass'])
+        self.assertFalse(us['checks'][0]['three_pass'])
+        self.assertIn('纳综',us['reason'])
+        self.assertIn('14.6',us['probability_reason'])
+        self.assertIn('早于',us['timing_note'])
+        a=data['regions']['A股']
+        self.assertEqual(a['checks'][0]['margin'],0)
+        self.assertIn('仅概率未达标',a['reason'])
+        self.assertIn('日期未对齐',a['aux_reason'])
+        self.assertIn('同期股指仍企稳',data['regions']['港股']['aux_reason'])
+        self.assertIn('恰好',example(p=95)['regions']['港股']['probability_reason'])
+        self.assertIn('均未下跌',example(p=96)['regions']['美股']['reason'])
+        self.assertIn('数据待补',example(miss=['us2y'])['regions']['美股']['aux_reason'])
+        self.assertEqual(example(miss=['spx'])['regions']['美股']['checks'],[])
+        self.assertEqual(example(p=99,seq={'hstech':[100,110,120,115]})['regions']['港股']['checks'][0]['margin'],-5)
+
     def test_parser(self):
         def read(txt):
             return parse(dict(stamp='2026-12-15 07:35',name='test',url='https://example.com',text=txt))
