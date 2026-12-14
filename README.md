@@ -1,6 +1,6 @@
 # A 股风险看板
 
-[打开在线看板](https://qxquantech.com/dashboard/risk) · [打开静态备用看板](https://liao2529635004-ship-it.github.io/macro-board/mpqy6blpgusy/)
+[打开云端看板](https://liao2529635004-ship-it.github.io/macro-board/) · [手动取数入口](https://qxquantech.com/dashboard/risk)
 
 ## 在自己的电脑或服务器上部署
 
