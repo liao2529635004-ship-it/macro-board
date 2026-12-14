@@ -1,6 +1,20 @@
 # A 股风险看板
 
-[打开云端看板](https://liao2529635004-ship-it.github.io/macro-board/) · [手动取数入口](https://qxquantech.com/dashboard/risk)
+[打开云端看板](https://liao2529635004-ship-it.github.io/macro-board/) · [查看云端更新进度](https://github.com/liao2529635004-ship-it/macro-board/actions/workflows/risk-board.yml)
+
+## 刷新数据
+
+在云端看板顶部点击「刷新数据」。页面先请求指数行情和全市场涨跌分布，再由 GitHub Actions 重新取数、计算并审核整份报告。保留页面即可等待新版自动载入。任务执行中，所有访客共用同一轮计算。自启动起 20 分钟内可复用已成功的结果。若审核失败，网页继续展示上一版，错误详情可从上方进度页查看。
+
+- 每天北京时间 09:00、15:35 触发定时更新。实际发布时间取决于取数和审核耗时。
+- 盘中试算使用未收盘的指数报价，页面会注明试算时间。信用灯使用月度社融，ETF 份额、两融和估值各有公布日期。刷新时间与各项观测日期可能不同。
+- [原服务器入口](https://qxquantech.com/dashboard/risk) 单独运行，云端看板可独立使用。
+
+### 维护云端刷新服务
+
+Cloudflare Worker 配置和代码在 `infra/refresh/`。更新脚本后可在仓库根目录运行 `npx wrangler deploy -c infra/refresh/wrangler.jsonc`。服务通过单个 Durable Object 合并请求，固定调用本仓库 main 分支的看板工作流。浏览器只接收公开行情和任务状态。
+
+用于触发工作流的细粒度令牌仅需本仓库的 Actions 读写权限和必需的 Metadata 只读权限。到期前，在 Cloudflare 的 Worker 设置中更新加密变量 `GH_DISPATCH`，或在终端中运行 `npx wrangler secret put GH_DISPATCH -c infra/refresh/wrangler.jsonc` 按提示输入。请勿把令牌写入仓库、网页或命令行参数。
 
 ## 在自己的电脑或服务器上部署
 
