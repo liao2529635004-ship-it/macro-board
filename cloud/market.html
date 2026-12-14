@@ -128,8 +128,9 @@
       const r=await getState(start?'refresh':'status');
       if(r.state==='running'){
         waiting=true;
-        const elapsed=Math.max(0,Math.floor((Date.now()-r.start)/60000));
-        progress.textContent='整份看板正在取数和审核'+(elapsed?' · 已用 '+elapsed+' 分钟':'')+'。同一轮请求已合并，完成后自动载入。';
+        const elapsed=Math.max(0,Math.floor((Date.now()-r.start)/1000));
+        const spent=elapsed<60?elapsed+' 秒':Math.floor(elapsed/60)+' 分 '+elapsed%60+' 秒';
+        progress.textContent='云端正在并行取数、重算和审核 · 已用 '+spent+'。同一轮请求已合并，完成后自动载入。';
         nextCheck=setTimeout(()=>follow(false),10000);
         return;
       }

@@ -57,7 +57,8 @@ def prepare():
     if STATE.exists():
         shutil.copytree(STATE, WORK, dirs_exist_ok=True, ignore=shutil.ignore_patterns('preview.json'))
     shutil.copytree(BUILD / 'pipeline', WORK, dirs_exist_ok=True)
-    for module in ('etf_flow_history.py','public_prices.py','astock_fetch.py','weekly.py','parallel_fetch.py'):
+    for module in ('etf_flow_history.py','public_prices.py','astock_fetch.py','weekly.py','parallel_fetch.py',
+                   'valuation_hist.py','sector_val.py','etf_premium.py'):
         shutil.copyfile(ROOT / 'cloud' / module, WORK / module)
     # GitHub may evict a cache. Recover the official observations from the published chart.
     import pandas as pd

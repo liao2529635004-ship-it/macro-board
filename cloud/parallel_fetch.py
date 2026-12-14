@@ -40,9 +40,12 @@ def index_quotes(symbol,today):
     merged=None
     if path.is_file():
         try:
-            cached=pd.read_pickle(path)
-            if len(cached)<1500 or cached.attrs.get('symbol')!=symbol or not cached.date.is_monotonic_increasing:
+            candidate=pd.read_pickle(path)
+            if (len(candidate)<1500 or candidate.attrs.get('symbol')!=symbol
+                    or not candidate.date.is_monotonic_increasing or candidate.date.duplicated().any()
+                    or candidate.date.iloc[-1]>today or not set(FIELDS).issubset(candidate.columns)):
                 raise ValueError('invalid base')
+            cached=candidate
             since=(cached.date.iloc[-1]-dt.timedelta(days=60)).strftime('%Y%m%d')
             delta=ak.stock_zh_index_daily_tx(symbol=symbol,start_date=since,end_date=end)
             merged=merge_bars(cached,delta)
@@ -118,11 +121,7 @@ class Collection:
             start_date=(self.today-dt.timedelta(days=45)).strftime('%Y%m%d'),end_date=self.today.strftime('%Y%m%d'))
 
     def valuation(self):
-        try:
-            snap=self.sectors.result()
-        except Exception:
-            snap=None
-        return module_build('valuation_hist',sector_snap=snap)
+        return module_build('valuation_hist',sector_future=self.sectors)
 
     def rate(self,sid):
         import weekly
