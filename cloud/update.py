@@ -3,6 +3,7 @@ import datetime as dt
 from intraday import inject
 import manual
 import margin_ui
+import sge
 import json
 import os
 from pathlib import Path
@@ -87,17 +88,31 @@ def collect():
         # Gold and silver settlement need not arrive before the intraday equity quote.
         market_day = data['指数']['沪深300']['近120日'][-2][0]
     now = dt.datetime.now()
+    prior_day = next(d for d, price in reversed(data['指数']['沪深300']['近120日']) if d < market_day)
+    pending = False
+    manual_request = os.getenv('GITHUB_EVENT_NAME') == 'workflow_dispatch'
     for attempt in range(5):
-        run('metals_fetch.py')
+        run(str(ROOT / 'cloud/sge.py'), market_day, prior_day)
         metals = json.loads((WORK / 'metals_data.json').read_text())
         days = [(metals['金银'].get(k) or {}).get('期', '') for k in ('黄金', '白银')]
-        if min(days) >= market_day:
+        if min(days) >= market_day and len(set(days)) == 1:
+            break
+        # Manual visits can fall between the A-share and SGE publications.
+        # Only allow a pending state for today's unavailable closes, never older quotes.
+        if (manual_request and market_day == now.date().isoformat()
+                and attempt >= 1 and prior_day <= min(days) < market_day
+                and max(days) <= market_day
+                and all(metals['数据源状态'].get('上金所:' + k) == 'OK' for k in ('黄金', '白银'))):
+            sge.withhold(WORK, market_day)
+            pending = True
             break
         if now.time() < dt.time(15) or attempt == 4:
             raise RuntimeError('Waiting for same-day Shanghai Gold Exchange data')
-        time.sleep(360)
+        time.sleep(45 if manual_request and not attempt else 360)
     run('decision.py')
     run('astock_render2.py')
+    if pending:
+        sge.label_pending(WORK, market_day)
     run('merge_split.py')
     run('audit2.py', 'a_all.json', 'astock_board.html')
 
@@ -120,6 +135,8 @@ def stage():
     (STATE / "last-good.html").write_text(page)
     for pattern in ('*.pkl', '*cache.json', 'astock_data.json', 'metals_data.json', 'usstock_data.json'):
         for path in WORK.glob(pattern):
+            if path.name=='metals_data.json' and json.loads(path.read_text()).get('待更新'):
+                continue
             if (WORK / 'preview.json').exists() and path.name in ('four_hist.pkl','turnover_hist.pkl'):
                 continue
             shutil.copyfile(path, STATE / path.name)
