@@ -36,7 +36,9 @@ def enable(work, quotes):
     path = work / 'astock_fetch.py'
     code = path.read_text()
     anchor = '    d["_src"]=src'
-    size = '_d=ak.stock_zh_index_daily_tx(symbol=_sym);'
+    size = '_d=_plan.index(_sym);'
+    if size not in code:
+        size = '_d=ak.stock_zh_index_daily_tx(symbol=_sym);'
     if code.count(anchor) != 1 or code.count(size) != 1:
         raise ValueError('Unexpected collector version')
     (work / 'preview.json').write_text(json.dumps(quotes))

@@ -1,5 +1,6 @@
 """Run the existing collector in a fresh workspace and stage only the audited public view."""
 import datetime as dt
+from concurrent.futures import ThreadPoolExecutor
 from intraday import inject
 import manual
 import margin_ui
@@ -23,7 +24,10 @@ SLUG = 'mpqy6blpgusy'
 
 
 def run(*args):
-    subprocess.run([sys.executable, *args], cwd=WORK, timeout=1200, check=True)
+    start=time.perf_counter()
+    env=dict(os.environ, PYTHONUNBUFFERED='1', TQDM_DISABLE='1')
+    subprocess.run([sys.executable, *args], cwd=WORK, timeout=1200, check=True, env=env)
+    print(f'[perf] {Path(args[0]).name} {time.perf_counter()-start:.1f}s', flush=True)
 
 
 def baseline():
@@ -53,8 +57,8 @@ def prepare():
     if STATE.exists():
         shutil.copytree(STATE, WORK, dirs_exist_ok=True, ignore=shutil.ignore_patterns('preview.json'))
     shutil.copytree(BUILD / 'pipeline', WORK, dirs_exist_ok=True)
-    shutil.copyfile(ROOT / 'cloud/etf_flow_history.py', WORK / 'etf_flow_history.py')
-    shutil.copyfile(ROOT / 'cloud/public_prices.py', WORK / 'public_prices.py')
+    for module in ('etf_flow_history.py','public_prices.py','astock_fetch.py','weekly.py','parallel_fetch.py'):
+        shutil.copyfile(ROOT / 'cloud' / module, WORK / module)
     # GitHub may evict a cache. Recover the official observations from the published chart.
     import pandas as pd
     saved = baseline()
@@ -80,8 +84,11 @@ def collect():
     if os.getenv('GITHUB_EVENT_NAME') == 'workflow_dispatch':
         manual.prepare_manual(WORK, dt.datetime.now())
     previous = json.loads((WORK / 'astock_data.json').read_text())
-    run('astock_fetch.py')
-    run(str(ROOT / 'cloud/us_ticker.py'))
+    # These have independent input and output files. The audit waits for both.
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        us = pool.submit(run, str(ROOT / 'cloud/us_ticker.py'))
+        run('astock_fetch.py')
+        us.result()
     data = json.loads((WORK / 'astock_data.json').read_text())
     manual.check(data, previous)
     market_day = data['指数']['沪深300']['期']
@@ -109,7 +116,7 @@ def collect():
             break
         if now.time() < dt.time(15) or attempt == 4:
             raise RuntimeError('Waiting for same-day Shanghai Gold Exchange data')
-        time.sleep(45 if manual_request and not attempt else 360)
+        time.sleep(10 if manual_request and not attempt else 360)
     run('decision.py')
     run('astock_render2.py')
     if pending:
@@ -118,7 +125,7 @@ def collect():
     run('audit2.py', 'a_all.json', 'astock_board.html')
 
 
-def stage():
+def stage(fed=None):
     page = (WORK / 'astock_board.html').read_text()
     previous = (WORK / 'previous.html').read_text()
     for key in ('ef-data', 'mh-data', 'vh-data'):
@@ -131,7 +138,7 @@ def stage():
             points = new.get(name, {}).get('p', [])
             if not points or points[-1][0] < prior['p'][-1][0]:
                 raise RuntimeError(f'Missing or stale chart series: {name}')
-    publish_html(page, WORK)
+    publish_html(page, WORK, fed)
     STATE.mkdir(exist_ok=True)
     (STATE / "last-good.html").write_text(page)
     for pattern in ('*.pkl', '*cache.json', 'astock_data.json', 'metals_data.json', 'usstock_data.json'):
@@ -151,7 +158,7 @@ def stage():
         shutil.copyfile(p, archive / p.name)
 
 
-def publish_html(page, directory=STATE):
+def publish_html(page, directory=STATE, fed=None):
     site = ROOT / 'public'
     (site / SLUG).mkdir(parents=True, exist_ok=True)
     for name in ('index.html', 'robots.txt', '.nojekyll'):
@@ -162,7 +169,10 @@ def publish_html(page, directory=STATE):
     quotes = json.loads(spot.read_text()) if spot.exists() else {}
     page = margin_ui.upgrade(page, directory)
     target = site / SLUG / 'fed.json'
-    panel = fed_panel.build(directory, target)
+    if fed is None:
+        panel = fed_panel.build(directory, target)
+    else:
+        panel = fed.result()
     page = fed_panel.replace(page, panel)
     print('FedWatch section staged independently of the valuation and ETF charts')
     (site / SLUG / 'index.html').write_text('<meta name="robots" content="noindex,nofollow">\n' + inject(page, data, quotes))
@@ -188,5 +198,8 @@ if __name__ == '__main__':
         publish_html(page)
     else:
         prepare()
-        collect()
-        stage()
+        # FedWatch and the dashboard use separate cache files. Publish only after all checks.
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            fed = pool.submit(fed_panel.build, WORK, ROOT / 'public' / SLUG / 'fed.json')
+            collect()
+            stage(fed)

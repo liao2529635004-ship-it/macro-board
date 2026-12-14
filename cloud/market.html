@@ -130,7 +130,7 @@
         waiting=true;
         const elapsed=Math.max(0,Math.floor((Date.now()-r.start)/60000));
         progress.textContent='整份看板正在取数和审核'+(elapsed?' · 已用 '+elapsed+' 分钟':'')+'。同一轮请求已合并，完成后自动载入。';
-        nextCheck=setTimeout(()=>follow(false),25000);
+        nextCheck=setTimeout(()=>follow(false),10000);
         return;
       }
       waiting=false;
@@ -140,7 +140,7 @@
           progress.textContent='当前是本轮已审核版本，20 分钟内重复请求共用结果。';
         }else if(Date.now()-r.start<75*60000){
           progress.textContent='重算已完成，正在等待网页发布…';
-          nextCheck=setTimeout(()=>follow(false),20000);
+          nextCheck=setTimeout(()=>follow(false),8000);
         }else progress.textContent='尚未取得新版本，请再次刷新。';
       }else{
         progress.textContent='本轮未成功发布，暂时保留上次审核结果。';
